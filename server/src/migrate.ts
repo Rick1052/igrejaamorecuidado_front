@@ -103,6 +103,13 @@ export function migrateSite(input: unknown): Raw {
     const event = raw.faceToFace[key];
     if (event) raw.faceToFace[key] = { title: event.title, date: event.date, url: event.url, cardImage: event.cardImage ?? "" };
   }
+  // Células cadastradas antes do link do Google Maps: o link é montado com o endereço.
+  // As coordenadas já salvas são mantidas, porque o link só é consultado quando muda.
+  if (Array.isArray(raw.cells)) for (const cell of raw.cells) {
+    if (!cell.mapsUrl && typeof cell.address === "string" && cell.address.trim()) {
+      cell.mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cell.address.trim())}`;
+    }
+  }
   if (raw.giving) { delete raw.giving.enabled; delete raw.giving.title; delete raw.giving.description; }
   delete raw.hero;
   delete raw.announcement;
