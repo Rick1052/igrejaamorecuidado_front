@@ -34,7 +34,8 @@ let instagramCache: { expiresAt: number; posts: InstagramPost[] } | null = null;
 
 const serviceSchema = z.object({ day: z.string().min(1), title: z.string().min(1), time: z.string().min(1), note: z.string() });
 const sermonSchema = z.object({ title: z.string().min(1), speaker: z.string(), url: z.url(), thumbnail: z.union([z.literal(""), z.url()]) });
-const cellSchema = z.object({ id: z.string().min(1), name: z.string().min(1), leaders: z.string(), address: z.string().min(1), phone: z.string(), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+// O admin informa só o link do Google Maps; lat/lng são preenchidos pela API (resolveCellCoordinates) ao salvar.
+const cellSchema = z.object({ id: z.string().min(1), name: z.string().min(1), leaders: z.string(), address: z.string().min(1), phone: z.string(), mapsUrl: z.string().trim().default(""), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() });
 const instagramResponseSchema = z.object({ data: z.array(z.object({ id: z.string(), caption: z.string().optional(), media_type: z.enum(["IMAGE", "VIDEO", "CAROUSEL_ALBUM"]), media_url: z.url(), thumbnail_url: z.url().optional(), permalink: z.url(), timestamp: z.string().optional() })) });
 // Âncora da página inicial (#agenda), página interna (/sobre), endereço externo ou contato.
 const linkUrl = z.string().regex(/^(#[\w-]+|\/[\w\-/]*|https?:\/\/\S+|mailto:\S+|tel:\S+)$/, "Use #secao, /pagina ou um endereço começando com https://");
@@ -126,6 +127,124 @@ function allowPrayerFrom(ip: string) {
   prayerHits.set(ip, recent);
   if (prayerHits.size > 10000) prayerHits.clear();
   return true;
+}
+
+const googleMapsHosts = /^(maps\.app\.goo\.gl|goo\.gl|(www\.|maps\.)?google\.com(\.br)?|consent\.google\.com)$/;
+
+function isGoogleMapsUrl(url: URL) {
+  return url.protocol === "https:" && googleMapsHosts.test(url.hostname);
+}
+
+function validPoint(lat: number, lng: number) {
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
+// Procura coordenadas no texto do link (ou da página): o pino do lugar (!3d…!4d…) vale mais que o centro da tela (@lat,lng).
+function extractCoordinates(text: string) {
+  let decoded = text.replace(/\+/g, " ");
+  try { decoded = decodeURIComponent(decoded); } catch { /* mantém o texto original */ }
+  const number = "(-?\\d{1,3}\\.\\d+)";
+  const patterns = [
+    new RegExp(`!3d${number}!4d${number}`),
+    new RegExp(`[?&](?:q|query|ll|destination|center|daddr)=(?:loc:)?\\s*${number}\\s*,\\s*${number}`),
+    new RegExp(`/@${number},${number}`),
+    new RegExp(`/(?:place|search|dir)/${number}\\s*,\\s*${number}`)
+  ];
+  for (const pattern of patterns) {
+    const match = decoded.match(pattern);
+    const point = match && validPoint(Number(match[1]), Number(match[2]));
+    if (point) return point;
+  }
+  return null;
+}
+
+// Texto do lugar dentro de um link do Google Maps sem coordenadas (?q=Rua X, 67 ou /place/Rua+X,+67/).
+function extractPlaceText(url: URL) {
+  for (const key of ["q", "query", "destination", "daddr"]) {
+    const value = url.searchParams.get(key)?.trim();
+    if (value) return value;
+  }
+  const match = url.pathname.match(/\/maps\/(?:place|search|dir\/[^/]*)\/([^/@]+)/);
+  if (!match) return "";
+  try { return decodeURIComponent(match[1].replace(/\+/g, " ")).trim(); } catch { return ""; }
+}
+
+// Segue os redirecionamentos de links curtos (maps.app.goo.gl) sem sair dos domínios do Google.
+// Devolve o ponto do link ou, se o link só tiver o texto do endereço, esse texto para buscar no OpenStreetMap.
+async function resolveMapsLink(link: string): Promise<{ point: { lat: number; lng: number } } | { place: string } | null> {
+  let url: URL;
+  try { url = new URL(link); } catch { return null; }
+  if (!isGoogleMapsUrl(url)) return null;
+  for (let hop = 0; hop < 6; hop++) {
+    const point = extractCoordinates(url.href);
+    if (point) return { point };
+    const response = await fetch(url, { redirect: "manual", headers: { "User-Agent": "Mozilla/5.0 (IACGuarapuavaSite)" }, signal: AbortSignal.timeout(8000) });
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && location) {
+      const next = new URL(location, url);
+      // A tela de consentimento carrega o destino real no parâmetro "continue".
+      const target = next.hostname === "consent.google.com" && next.searchParams.get("continue") ? new URL(next.searchParams.get("continue")!) : next;
+      if (!isGoogleMapsUrl(target)) return null;
+      url = target;
+      continue;
+    }
+    // Sem coordenadas no link: a página do Google traz só o centro da cidade, então o endereço vai para o OpenStreetMap.
+    return response.ok ? { place: extractPlaceText(url) } : null;
+  }
+  return null;
+}
+
+// Busca de endereço no OpenStreetMap (Nominatim). A política de uso pede no máximo 1 consulta por segundo.
+let lastGeocodeAt = 0;
+async function geocodeAddress(text: string) {
+  const query = text.trim();
+  if (!query) return null;
+  const wait = lastGeocodeAt + 1100 - Date.now();
+  if (wait > 0) await new Promise(done => setTimeout(done, wait));
+  lastGeocodeAt = Date.now();
+  const url = new URL("https://nominatim.openstreetmap.org/search");
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("countrycodes", "br");
+  url.searchParams.set("q", query);
+  const response = await fetch(url, { headers: { "User-Agent": "IACGuarapuavaSite/1.0", "Accept-Language": "pt-BR" }, signal: AbortSignal.timeout(8000) });
+  if (!response.ok) return null;
+  const [first] = z.array(z.object({ lat: z.string(), lon: z.string() })).parse(await response.json());
+  return first ? validPoint(Number(first.lat), Number(first.lon)) : null;
+}
+
+async function locateCell(cell: { mapsUrl: string; address: string }) {
+  const result = await resolveMapsLink(cell.mapsUrl).catch(() => null);
+  if (!result) return null;
+  if ("point" in result) return result.point;
+  // Tenta o endereço do link e, se o OpenStreetMap não achar, o endereço cadastrado na célula.
+  for (const text of new Set([result.place, cell.address])) {
+    const point = await geocodeAddress(text).catch(() => null);
+    if (point) return point;
+  }
+  return null;
+}
+
+class CellLocationError extends Error {}
+
+async function resolveCellCoordinates(data: z.infer<typeof siteSchema>, previous?: z.infer<typeof siteSchema>) {
+  for (const cell of data.cells) {
+    const before = previous?.cells.find(item => item.id === cell.id);
+    // Link igual ao já salvo: reaproveita as coordenadas sem consultar o Google de novo.
+    if (before && before.mapsUrl === cell.mapsUrl && before.lat !== undefined && before.lng !== undefined) {
+      cell.lat = before.lat;
+      cell.lng = before.lng;
+      continue;
+    }
+    if (!cell.mapsUrl) {
+      if (cell.lat !== undefined && cell.lng !== undefined) continue;
+      throw new CellLocationError(`Informe o link do Google Maps da célula "${cell.name}".`);
+    }
+    const point = await locateCell(cell);
+    if (!point) throw new CellLocationError(`Não foi possível achar a localização no link do Google Maps da célula "${cell.name}". No Google Maps, toque e segure no local exato para marcar um alfinete, toque em Compartilhar e copie o link.`);
+    cell.lat = point.lat;
+    cell.lng = point.lng;
+  }
 }
 
 async function readSite() {
@@ -241,6 +360,7 @@ app.put("/api/site", async (request, response, next) => {
   }
   try {
     const data = siteSchema.parse(migrateSite(request.body));
+    await resolveCellCoordinates(data, await readSite().catch(() => undefined));
     await writeSite(data);
     await removeUnusedUploads(data).catch(error => console.warn("Não foi possível limpar imagens antigas.", error));
     response.json(data);
@@ -326,6 +446,10 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
   if (error instanceof z.ZodError) {
     const first = error.issues[0];
     response.status(400).json({ message: first ? `Revise os campos enviados: ${first.message} (${first.path.join(" › ")})` : "Revise os campos enviados.", issues: error.issues });
+    return;
+  }
+  if (error instanceof CellLocationError) {
+    response.status(400).json({ message: error.message });
     return;
   }
   if (error && typeof error === "object" && "type" in error && error.type === "entity.too.large") {

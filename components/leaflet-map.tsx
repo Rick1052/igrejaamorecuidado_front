@@ -37,7 +37,7 @@ export function LeafletMap({ cells }: { cells: CellGroup[] }) {
     <ZoomControl position="bottomright" zoomInTitle="Aumentar zoom" zoomOutTitle="Diminuir zoom" />
     {cells.map((cell, index) => <Marker key={cell.id} position={spread(cell, index, cells)} icon={markerIcon(cell.leaders)} title={`${cell.name} — ${cell.leaders}`}>
       <Tooltip direction="top" offset={[0, -22]}>{cell.name}</Tooltip>
-      <Popup className="cell-popup"><p className="cell-popup-label">CÉLULA</p><h3>{cell.name}</h3><p><strong>Líderes:</strong> {cell.leaders}</p><p>{cell.address}</p>{cell.phone && <a href={`tel:${cell.phone.replace(/\D/g, "")}`}>{cell.phone}</a>}<a className="cell-route" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cell.address)}`} target="_blank" rel="noreferrer">Como chegar</a></Popup>
+      <Popup className="cell-popup"><p className="cell-popup-label">CÉLULA</p><h3>{cell.name}</h3><p><strong>Líderes:</strong> {cell.leaders}</p><p>{cell.address}</p>{cell.phone && <a href={`tel:${cell.phone.replace(/\D/g, "")}`}>{cell.phone}</a>}<a className="cell-route" href={cell.mapsUrl || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cell.address)}`} target="_blank" rel="noreferrer">Como chegar</a></Popup>
     </Marker>)}
   </MapContainer>;
 }

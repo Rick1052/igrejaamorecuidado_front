@@ -1,6 +1,7 @@
 export type Service = { day: string; title: string; time: string; note: string };
 export type Sermon = { title: string; speaker: string; url: string; thumbnail: string };
-export type CellGroup = { id: string; name: string; leaders: string; address: string; phone: string; lat: number; lng: number };
+// lat/lng são extraídos pela API a partir do link do Google Maps (mapsUrl) ao salvar.
+export type CellGroup = { id: string; name: string; leaders: string; address: string; phone: string; mapsUrl?: string; lat: number; lng: number };
 export type InstagramPost = { id: string; caption: string; mediaType: "IMAGE" | "VIDEO" | "CAROUSEL_ALBUM"; mediaUrl: string; thumbnailUrl: string; permalink: string; timestamp: string };
 export const pixKeyTypes = ["CNPJ", "CPF", "E-mail", "Telefone", "Chave aleatória"] as const;
 export type PixKeyType = typeof pixKeyTypes[number];
