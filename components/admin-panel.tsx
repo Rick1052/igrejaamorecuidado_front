@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Eye, HandHeart, LayoutTemplate, LoaderCircle, LogOut, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Eye, HandHeart, LayoutTemplate, LoaderCircle, LogOut, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { normalizeSiteData } from "@/lib/site-data";
 import { pixKeyTypes, type CellGroup, type PixKeyType, type PrayerRequest, type PrayerStatus, type SiteData } from "@/lib/types";
@@ -24,8 +24,8 @@ export function AdminPanel() {
   const [data, setData] = useState<SiteData>(fallback as SiteData);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
-  // "#pedidos" abre a tela de pedidos de oração; qualquer outro endereço mostra o conteúdo do site.
-  const [view, setView] = useState<"content" | "prayers">("content");
+  // "#pedidos" abre os pedidos de oração e "#testemunhos" os testemunhos; qualquer outro endereço mostra o conteúdo do site.
+  const [view, setView] = useState<"content" | "prayers" | "testimonies">("content");
   const [prayers, setPrayers] = useState<PrayerRequest[]>([]);
   const [prayersLoading, setPrayersLoading] = useState(false);
   const [prayersError, setPrayersError] = useState("");
@@ -35,10 +35,11 @@ export function AdminPanel() {
     if (saved) setToken(saved);
     fetch("/api/admin/site", { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject()).then(result => setData(normalizeSiteData(result))).catch(() => undefined);
     const syncView = () => {
-      const prayersView = window.location.hash === "#pedidos";
-      setView(prayersView ? "prayers" : "content");
+      const hash = window.location.hash;
+      const next = hash === "#pedidos" ? "prayers" : hash === "#testemunhos" ? "testimonies" : "content";
+      setView(next);
       // A seção de destino só existe depois que a tela de conteúdo é desenhada de novo.
-      if (!prayersView && window.location.hash) requestAnimationFrame(() => document.querySelector(window.location.hash)?.scrollIntoView());
+      if (next === "content" && hash) requestAnimationFrame(() => document.querySelector(window.location.hash)?.scrollIntoView());
     };
     syncView();
     window.addEventListener("hashchange", syncView);
@@ -89,7 +90,8 @@ export function AdminPanel() {
     if (await changePrayer(id, { method: "DELETE" })) setPrayers(list => list.filter(prayer => prayer.id !== id));
   }
 
-  const newPrayers = prayers.filter(prayer => prayer.status === "new").length;
+  const newPrayers = prayers.filter(prayer => prayer.kind === "prayer" && prayer.status === "new").length;
+  const newTestimonies = prayers.filter(prayer => prayer.kind === "testimony" && prayer.status === "new").length;
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setLoading(true); setMessage("");
@@ -120,18 +122,24 @@ export function AdminPanel() {
   const update = <K extends keyof SiteData>(key: K, value: SiteData[K]) => setData({ ...data, [key]: value });
 
   const prayerBadge = newPrayers > 0 && <span className="count-badge" aria-label={`${newPrayers} novos`}>{newPrayers}</span>;
+  const testimonyBadge = newTestimonies > 0 && <span className="count-badge" aria-label={`${newTestimonies} novos`}>{newTestimonies}</span>;
   const tabs = <nav className="admin-tabs" aria-label="Áreas do painel">
     <a href="#banners" className={view === "content" ? "active" : undefined} aria-current={view === "content" ? "page" : undefined}><LayoutTemplate /> Conteúdo do site</a>
     <a href="#pedidos" className={view === "prayers" ? "active" : undefined} aria-current={view === "prayers" ? "page" : undefined}><HandHeart /> Pedidos de oração {prayerBadge}</a>
+    <a href="#testemunhos" className={view === "testimonies" ? "active" : undefined} aria-current={view === "testimonies" ? "page" : undefined}><Sparkles /> Testemunhos {testimonyBadge}</a>
   </nav>;
+  const inboxLinks = <>
+    <a className={view === "prayers" ? "active" : undefined} href="#pedidos">Pedidos de oração {prayerBadge}</a>
+    <a className={view === "testimonies" ? "active" : undefined} href="#testemunhos">Testemunhos {testimonyBadge}</a>
+  </>;
 
-  if (view === "prayers") return <main className="admin-shell"><aside className="admin-sidebar"><Logo light /><nav><a className="active" href="#pedidos">Pedidos de oração {prayerBadge}</a>{navigation.map(([href, label]) => <a key={href} href={href}>{label}</a>)}</nav><button onClick={logout}><LogOut /> Sair</button></aside>
-    <div className="admin-main"><header><div><p className="eyebrow dark">INTERCESSÃO</p><h1>Painel IAC</h1></div><div><a className="button button-outline" href="/" target="_blank"><Eye /> Visualizar site</a></div></header>{tabs}
-      <PrayersPanel prayers={prayers} loading={prayersLoading} error={prayersError} onRefresh={loadPrayers} onStatus={setPrayerStatus} onDelete={deletePrayer} />
+  if (view !== "content") return <main className="admin-shell"><aside className="admin-sidebar"><Logo light /><nav>{inboxLinks}{navigation.map(([href, label]) => <a key={href} href={href}>{label}</a>)}</nav><button onClick={logout}><LogOut /> Sair</button></aside>
+    <div className="admin-main"><header><div><p className="eyebrow dark">{view === "prayers" ? "INTERCESSÃO" : "TESTEMUNHOS"}</p><h1>Painel IAC</h1></div><div><a className="button button-outline" href="/" target="_blank"><Eye /> Visualizar site</a></div></header>{tabs}
+      <PrayersPanel key={view} kind={view === "prayers" ? "prayer" : "testimony"} prayers={prayers} loading={prayersLoading} error={prayersError} onRefresh={loadPrayers} onStatus={setPrayerStatus} onDelete={deletePrayer} />
     </div>
   </main>;
 
-  return <main className="admin-shell"><aside className="admin-sidebar"><Logo light /><nav><a href="#pedidos">Pedidos de oração {prayerBadge}</a>{navigation.map(([href, label], index) => <a key={href} className={index === 0 ? "active" : undefined} href={href}>{label}</a>)}</nav><button onClick={logout}><LogOut /> Sair</button></aside>
+  return <main className="admin-shell"><aside className="admin-sidebar"><Logo light /><nav>{inboxLinks}{navigation.map(([href, label], index) => <a key={href} className={index === 0 ? "active" : undefined} href={href}>{label}</a>)}</nav><button onClick={logout}><LogOut /> Sair</button></aside>
     <div className="admin-main"><header><div><p className="eyebrow dark">CONTEÚDO DO SITE</p><h1>Painel IAC</h1></div><div><a className="button button-outline" href="/" target="_blank"><Eye /> Visualizar site</a><button className="button button-dark" onClick={save} disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <Save />} Publicar alterações</button></div></header>{tabs}{message && <p className={`save-message ${message.includes("sucesso") ? "success" : "error"}`}>{message}</p>}
       <BannersEditor data={data} setData={setData} upload={uploadImage} />
       <HomeSectionsEditor data={data} setData={setData} upload={uploadImage} />

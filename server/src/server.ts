@@ -81,15 +81,21 @@ const siteSchema = z.object({
 });
 
 const prayerStatusSchema = z.enum(["new", "praying", "done"]);
+// Pedidos de oração e testemunhos usam o mesmo arquivo; "kind" separa os dois. Registros antigos viram "prayer".
+const prayerKindSchema = z.enum(["prayer", "testimony"]);
 const prayerSchema = z.object({
-  id: z.string(), name: z.string(), contact: z.string(), request: z.string(),
+  id: z.string(), kind: prayerKindSchema.default("prayer"), name: z.string(), contact: z.string(), request: z.string(),
+  allowPublish: z.boolean().default(false),
   status: prayerStatusSchema, createdAt: z.string(), updatedAt: z.string()
 });
 type Prayer = z.infer<typeof prayerSchema>;
 const newPrayerSchema = z.object({
+  kind: prayerKindSchema.default("prayer"),
   name: z.string().trim().max(80, "O nome pode ter até 80 caracteres.").default(""),
   contact: z.string().trim().max(120, "O contato pode ter até 120 caracteres.").default(""),
-  request: z.string().trim().min(3, "Escreva o seu pedido de oração.").max(2000, "O pedido pode ter até 2.000 caracteres."),
+  request: z.string().trim().min(3, "Escreva a sua mensagem.").max(4000, "O texto pode ter até 4.000 caracteres."),
+  // Só vale para testemunho: a pessoa autoriza a igreja a compartilhar no culto ou nas redes.
+  allowPublish: z.boolean().default(false),
   // Campo invisível no formulário: só robôs o preenchem.
   website: z.string().optional()
 });
@@ -401,7 +407,10 @@ app.post("/api/prayers", async (request, response, next) => {
       return;
     }
     const now = new Date().toISOString();
-    const prayer: Prayer = { id: randomUUID(), name: data.name, contact: data.contact, request: data.request, status: "new", createdAt: now, updatedAt: now };
+    const prayer: Prayer = {
+      id: randomUUID(), kind: data.kind, name: data.name, contact: data.contact, request: data.request,
+      allowPublish: data.kind === "testimony" && data.allowPublish, status: "new", createdAt: now, updatedAt: now
+    };
     const saved = await updatePrayers(prayers => prayers.length >= maxStoredPrayers ? { prayers, result: false } : { prayers: [prayer, ...prayers], result: true });
     if (!saved) { response.status(503).json({ message: "Não foi possível registrar o pedido agora. Tente novamente mais tarde." }); return; }
     response.status(201).json({ ok: true });

@@ -52,4 +52,5 @@ export type SiteData = {
 
 // Pedidos de oração: guardados à parte no servidor e vistos só no painel administrativo.
 export type PrayerStatus = "new" | "praying" | "done";
-export type PrayerRequest = { id: string; name: string; contact: string; request: string; status: PrayerStatus; createdAt: string; updatedAt: string };
+export type PrayerKind = "prayer" | "testimony";
+export type PrayerRequest = { id: string; kind: PrayerKind; name: string; contact: string; request: string; allowPublish: boolean; status: PrayerStatus; createdAt: string; updatedAt: string };
